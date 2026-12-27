@@ -55,11 +55,12 @@ ls /var/lib/etcd-restore          # member` },
 #       type: DirectoryOrCreate
 #     name: etcd-data` },
     { t: "Дождись перезапуска и проверь", on: ["etcd", "api", "newd"], st: { etcd: "ok", api: "ok", newd: "ok", data: "off" }, eg: { d: "off", n: "ok", a: "ok" },
-      x: "kubelet пересоздаёт etcd, следом переподключается API-сервер. Минуту-две `kubectl` будет недоступен — это ожидаемо. Затем перезапусти компоненты control plane и kubelet: документация советует это, чтобы они не работали с устаревшими данными. Перезапуск kubelet заодно сбрасывает паузу CrashLoopBackOff: любую остановку kubelet считает падением и каждый раз ждёт дольше, до 5 минут.",
+      x: "kubelet пересоздаёт etcd, следом переподключается API-сервер. Минуту-две `kubectl` будет недоступен — это ожидаемо. Затем перезапусти компоненты control plane и kubelet на всех узлах: документация советует это, чтобы они не работали с устаревшими данными. Перезапуск kubelet заодно сбрасывает паузу CrashLoopBackOff: любую остановку kubelet считает падением и каждый раз ждёт дольше, до 5 минут.",
       code: C`watch crictl ps --name 'etcd|kube-apiserver'
 >> for c in kube-apiserver kube-controller-manager kube-scheduler; do crictl stop $(crictl ps --name "$c" -q); done
 >> systemctl restart kubelet
 exit; exit
+>> ssh node-1 'sudo systemctl restart kubelet'        # kubelet на остальных узлах
 kubectl get nodes; kubectl get pods -A | head` },
   ],
   traps: [
@@ -67,6 +68,7 @@ kubectl get nodes; kubectl get pods -A | head` },
     "Восстановил поверх существующего `/var/lib/etcd`. Команда откажется работать с непустым каталогом — нужен новый.",
     "Изменил `--data-dir` во флагах, но не `hostPath`. Контейнер продолжит видеть старый каталог узла.",
     "Забыл сертификаты у `snapshot save` — команда молча зависает и съедает время.",
+    "Перезапустил kubelet только на control plane. После восстановления kubelet рабочих узлов может ждать более новую ревизию, чем есть в etcd, и пропускать изменения: удалённые поды висят в `Terminating`. Перезапусти kubelet на каждом узле.",
     "Забыл про ConfigMap `kubeadm-config`. Если каталог сменился навсегда, запиши его и в `etcd.local.dataDir`: иначе следующий `kubeadm upgrade` вернёт в манифест старый каталог.",
     "Принял минутную недоступность API за поломку и начал править дальше. Сначала посмотри `crictl ps`.",
   ],

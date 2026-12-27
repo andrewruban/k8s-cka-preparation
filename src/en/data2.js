@@ -55,11 +55,12 @@ ls /var/lib/etcd-restore          # member` },
 #       type: DirectoryOrCreate
 #     name: etcd-data` },
     { t: "Wait for the restart and check", on: ["etcd", "api", "newd"], st: { etcd: "ok", api: "ok", newd: "ok", data: "off" }, eg: { d: "off", n: "ok", a: "ok" },
-      x: "The kubelet recreates etcd, then the API server reconnects. `kubectl` will be unavailable for a minute or two, which is expected. After that restart the control plane components and the kubelet: the documentation recommends it so that they do not rely on stale data. Restarting the kubelet also clears the CrashLoopBackOff pause: the kubelet counts every stop as a crash and waits longer each time, up to 5 minutes.",
+      x: "The kubelet recreates etcd, then the API server reconnects. `kubectl` will be unavailable for a minute or two, which is expected. After that restart the control plane components and the kubelet on every node: the documentation recommends it so that they do not rely on stale data. Restarting the kubelet also clears the CrashLoopBackOff pause: the kubelet counts every stop as a crash and waits longer each time, up to 5 minutes.",
       code: C`watch crictl ps --name 'etcd|kube-apiserver'
 >> for c in kube-apiserver kube-controller-manager kube-scheduler; do crictl stop $(crictl ps --name "$c" -q); done
 >> systemctl restart kubelet
 exit; exit
+>> ssh node-1 'sudo systemctl restart kubelet'        # the kubelet on the other nodes
 kubectl get nodes; kubectl get pods -A | head` },
   ],
   traps: [
@@ -67,6 +68,7 @@ kubectl get nodes; kubectl get pods -A | head` },
     "Restored over the existing `/var/lib/etcd`. The command refuses to work with a non-empty directory, so use a new one.",
     "Changed `--data-dir` in the flags but not `hostPath`. The container still sees the old directory of the node.",
     "Forgot the certificates for `snapshot save`: the command hangs silently and eats your time.",
+    "Restarted the kubelet only on the control plane. After a restore the kubelets on the workers may wait for a newer revision than etcd has and miss changes: deleted pods hang in `Terminating`. Restart the kubelet on every node.",
     "Forgot ConfigMap `kubeadm-config`. If the directory changes for good, also set it in `etcd.local.dataDir`, or the next `kubeadm upgrade` puts the old directory back into the manifest.",
     "Took a minute of API downtime for a failure and kept editing. Look at `crictl ps` first.",
   ],
