@@ -53,11 +53,10 @@ All results are from 2026-12-27. "Live" means the full self-test cycle: broken, 
 |---|---|
 | `rbac`, `netpol`, `rollout`, `sched`, `config`, `storage`, `service`, `podstate`, `dns` (34 variants) | Live on a three-node k3s v1.37.4 cluster |
 | `kproxy` (4) | Live on the same cluster with kube-proxy v1.37.0 deployed by kubeadm |
-| `node` (6), `cplane` (6), `gateway` (4) | Live on kind (macOS, node v1.37.0). `gateway` also passed on k3s with Traefik. After that run variants 1 and 2 of `cplane` got one more wait before the task is shown |
-| `etcd` (3) | Live on kind: 1 and 2 passed, 3 failed because the API server came back later than the script waited. Fixed by restarting the kubelet; **the fix has not run on kind yet** |
+| `node` (6), `cplane` (6), `etcd` (3), `gateway` (4) | Live on kind (macOS, node v1.37.0). `gateway` also passed on k3s with Traefik |
 
-k3s has no systemd units for the kubelet and no static pods for the control plane, so `node`, `cplane` and `etcd` can only be tested on kind:
+All 57 variants passed. The first two rows have not been run on kind yet; to do that:
 
 ```bash
-./labs/selftest.sh etcd cplane
+./labs/selftest.sh service podstate dns kproxy rbac netpol rollout sched config storage
 ```
