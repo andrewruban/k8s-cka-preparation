@@ -30,7 +30,7 @@ grep -E 'listen-client-urls|cert-file|key-file|trusted-ca-file' /etc/kubernetes/
 #   - --listen-client-urls=https://127.0.0.1:2379,https://172.18.0.2:2379
 #   - --trusted-ca-file=/etc/kubernetes/pki/etcd/ca.crt` },
     { t: "Сделай снимок", on: ["ctl", "etcd", "snap"], eg: { c: "flow", s: "flow" }, st: { snap: "new" },
-      x: "`etcdctl` — сетевой клиент: без сертификатов команда зависнет и завершится по таймауту.",
+      x: "`etcdctl` — сетевой клиент: без сертификатов команда зависнет, не сообщив об ошибке.",
       code: C`etcdctl snapshot save /opt/backup/etcd.db \
   --endpoints=https://127.0.0.1:2379 \
   --cacert=/etc/kubernetes/pki/etcd/ca.crt \
@@ -55,8 +55,10 @@ ls /var/lib/etcd-restore          # member` },
 #       type: DirectoryOrCreate
 #     name: etcd-data` },
     { t: "Дождись перезапуска и проверь", on: ["etcd", "api", "newd"], st: { etcd: "ok", api: "ok", newd: "ok", data: "off" }, eg: { d: "off", n: "ok", a: "ok" },
-      x: "kubelet пересоздаёт etcd, следом переподключается API-сервер. Минуту-две `kubectl` будет недоступен — это ожидаемо.",
+      x: "kubelet пересоздаёт etcd, следом переподключается API-сервер. Минуту-две `kubectl` будет недоступен — это ожидаемо. Затем перезапусти компоненты control plane и kubelet: документация советует это, чтобы они не работали с устаревшими данными.",
       code: C`watch crictl ps --name 'etcd|kube-apiserver'
+>> for c in kube-apiserver kube-controller-manager kube-scheduler; do crictl stop $(crictl ps --name "$c" -q); done
+>> systemctl restart kubelet
 exit; exit
 kubectl get nodes; kubectl get pods -A | head` },
   ],
@@ -64,7 +66,8 @@ kubectl get nodes; kubectl get pods -A | head` },
     "Набрал `etcdctl snapshot restore`. В etcd 3.6 (Kubernetes 1.34 и новее) подкоманды `restore` и `status` остались только в `etcdutl`.",
     "Восстановил поверх существующего `/var/lib/etcd`. Команда откажется работать с непустым каталогом — нужен новый.",
     "Изменил `--data-dir` во флагах, но не `hostPath`. Контейнер продолжит видеть старый каталог узла.",
-    "Забыл сертификаты у `snapshot save` — команда зависает до таймаута и съедает время.",
+    "Забыл сертификаты у `snapshot save` — команда молча зависает и съедает время.",
+    "Забыл про ConfigMap `kubeadm-config`. Если каталог сменился навсегда, запиши его и в `etcd.local.dataDir`: иначе следующий `kubeadm upgrade` вернёт в манифест старый каталог.",
     "Принял минутную недоступность API за поломку и начал править дальше. Сначала посмотри `crictl ps`.",
   ],
   verify: C`ssh cp-1 'ls -l /opt/backup/etcd.db; grep -A1 hostPath /etc/kubernetes/manifests/etcd.yaml | grep etcd-restore'
@@ -370,7 +373,7 @@ R.push({
       code: C`kubectl -n apps patch deploy web \
   -p '{"spec":{"strategy":{"rollingUpdate":{"maxSurge":1,"maxUnavailable":0}}}}'` },
     { t: "Обнови образ и запиши причину", preset: { R: 4, S: 1, U: 0 },
-      x: "Нажимай «Такт» на схеме: один новый под, ожидание готовности, один старый удалён — и так четыре раза. Флага `--record` в kubectl больше нет, причину записывает аннотация.",
+      x: "Нажимай «Такт» на схеме: один новый под, ожидание готовности, один старый удалён — и так четыре раза. Флаг `--record` объявлен устаревшим, причину записывает аннотация.",
       code: C`kubectl -n apps set image deploy/web web=nginx:1.27-alpine
 >> kubectl -n apps annotate deploy web kubernetes.io/change-cause="release 1.27"
 kubectl -n apps rollout status deploy web` },
@@ -396,7 +399,7 @@ kubectl -n apps rollout history deploy web
   -p '{"spec":{"strategy":{"rollingUpdate":{"maxSurge":0,"maxUnavailable":2}}}}'` },
   ],
   traps: [
-    "Использовал `--record`. Флаг удалён; причина записывается через `kubectl annotate ... kubernetes.io/change-cause`.",
+    "Положился на `--record`. Флаг устарел и будет удалён; причину записывает `kubectl annotate ... kubernetes.io/change-cause`.",
     "Ждал новую ревизию после `kubectl scale` или смены стратегии. Ревизию создаёт только изменение `spec.template`.",
     "Сделал `rollout undo` без `--to-revision`, когда просили конкретную ревизию: без флага откат идёт на предыдущую.",
     "Не дождался `rollout status` и проверял, пока работали старые поды.",
@@ -458,7 +461,7 @@ kubectl -n batch describe pod -l app=crunch | sed -n '/Events/,$p'
     "Поставил toleration и решил, что под закреплён за узлом. Toleration только разрешает.",
     "Использовал `nodeSelector`, когда условие требует affinity (или наоборот). Читай формулировку: проверяют конкретное поле.",
     "Перепутал `required…` и `preferred…`: предпочтительное правило не гарантирует узел.",
-    "Задал `nodeName`. Поле обходит планировщик целиком — и taints `NoSchedule`, и проверку ресурсов.",
+    "Задал `nodeName`. Поле обходит планировщик целиком, включая taints `NoSchedule`. Если ресурсов на узле не хватит, под не будет ждать, а завершится с ошибкой `OutOfcpu` или `OutOfmemory`.",
     "Эффекты taint: `NoSchedule` — не планировать новые, `PreferNoSchedule` — избегать, `NoExecute` — ещё и выселить работающие без toleration.",
   ],
   verify: C`kubectl -n batch get pods -l app=crunch -o wide                   # NODE: worker-2

@@ -1,7 +1,7 @@
 /* ==================================================================== DNS */
 const R_DNS = {
   id: "dns", dom: "ts", title: "DNS в кластере не работает",
-  lead: "Два разных отказа выглядят по-разному: таймаут значит, что запрос не дошёл до CoreDNS, а NXDOMAIN — что CoreDNS ответил, но имени не знает. С этого различия и начинается поиск.",
+  lead: "Два разных отказа выглядят по-разному: таймаут или Connection refused значит, что запрос не дошёл до CoreDNS, а NXDOMAIN — что CoreDNS ответил, но имени не знает. С этого различия и начинается поиск.",
   task: "Приложения во всех namespace перестали находить сервисы по именам: `nslookup kubernetes.default.svc.cluster.local` из любого пода завершается ошибкой. Восстанови работу DNS в кластере.",
   scene: { w: 680, h: 312, alt: "Путь DNS-запроса: под, сервис kube-dns, CoreDNS, Corefile",
     nodes: [
@@ -22,7 +22,7 @@ const R_DNS = {
     ] },
   steps: [
     { t: "Воспроизведи и посмотри на тип ошибки", on: ["pod", "svc", "core"], eg: { q: "flow", f: "flow" },
-      x: L("Проверь кластерное имя и внешнее из временного пода. Здесь CoreDNS отвечает (`Server: 10.96.0.10`), но не знает кластерного имени — `NXDOMAIN`. Значит, сеть и поды в порядке, а искать нужно в конфигурации.", "Был бы таймаут — шёл бы по цепочке: поды CoreDNS → сервис `kube-dns` → NetworkPolicy."),
+      x: L("Проверь кластерное имя и внешнее из временного пода. Здесь CoreDNS отвечает (`Server: 10.96.0.10`), но не знает кластерного имени — `NXDOMAIN`. Значит, сеть и поды в порядке, а искать нужно в конфигурации.", "Иначе иди по цепочке: `Connection refused` значит, что у сервиса `kube-dns` нет готовых адресов (смотри поды CoreDNS и селектор), просто таймаут — что пакеты отбрасываются (NetworkPolicy)."),
       code: C`kubectl run dns-test --rm -it --restart=Never --image=busybox:1.36 -- nslookup kubernetes.default.svc.cluster.local
 # Server:    10.96.0.10
 # Address:   10.96.0.10:53
@@ -79,7 +79,8 @@ kubectl run dns-test --rm -it --restart=Never --image=busybox:1.36 -- nslookup k
     { id: "d1", label: "синтаксис Corefile", st: { cm: "bad", core: "bad" }, eg: { cc: "bad", f: "bad" },
       why: "В Corefile неизвестная директива. CoreDNS не может прочитать конфигурацию и падает при старте — отвечать некому.",
       see: C`kubectl run dns-test --rm -it --restart=Never --image=busybox:1.36 -- nslookup kubernetes.default
->> # ;; connection timed out; no servers could be reached`,
+>> # nslookup: write to '10.96.0.10': Connection refused
+# ;; connection timed out; no servers could be reached`,
       find: C`kubectl -n kube-system get pods -l k8s-app=kube-dns
 >> # coredns-7c65d6cfc9-4hx2p   0/1   CrashLoopBackOff   5 (40s ago)   4m
 kubectl -n kube-system logs -l k8s-app=kube-dns --tail=2
@@ -93,7 +94,8 @@ kubectl run dns-test --rm -it --restart=Never --image=busybox:1.36 -- nslookup k
     { id: "d2", label: "селектор kube-dns", st: { svc: "bad", eps: "bad" }, eg: { se: "bad", f: "bad" }, sub: { eps: "адресов нет" },
       why: "Поды CoreDNS здоровы, но сервис `kube-dns` на них не указывает: его селектор не совпадает с метками.",
       see: C`kubectl run dns-test --rm -it --restart=Never --image=busybox:1.36 -- nslookup kubernetes.default
->> # ;; connection timed out; no servers could be reached`,
+>> # nslookup: write to '10.96.0.10': Connection refused
+# ;; connection timed out; no servers could be reached`,
       find: C`kubectl -n kube-system get pods -l k8s-app=kube-dns            # оба 1/1 Running
 kubectl -n kube-system get endpointslices -l k8s-app=kube-dns
 >> # kube-dns-gkz8n   IPv4   <unset>   <unset>
@@ -107,7 +109,8 @@ kubectl run dns-test --rm -it --restart=Never --image=busybox:1.36 -- nslookup k
     { id: "d3", label: "нет подов CoreDNS", st: { core: "bad", eps: "bad" }, eg: { f: "bad" }, sub: { core: "Deployment coredns\n0 подов", eps: "адресов нет" },
       why: "Deployment `coredns` уменьшили до нуля реплик. Сервис на месте, селектор верный — просто отвечать некому.",
       see: C`kubectl run dns-test --rm -it --restart=Never --image=busybox:1.36 -- nslookup kubernetes.default
->> # ;; connection timed out; no servers could be reached`,
+>> # nslookup: write to '10.96.0.10': Connection refused
+# ;; connection timed out; no servers could be reached`,
       find: C`kubectl -n kube-system get pods -l k8s-app=kube-dns
 >> # No resources found in kube-system namespace.
 kubectl -n kube-system get deploy coredns
@@ -204,12 +207,12 @@ kubectl -n kube-system get pods -l k8s-app=kube-proxy -o wide
     { t: "Прочитай лог", on: ["kp", "cm"], st: { kp: "bad" }, eg: { m: "bad" },
       x: "kube-proxy проверяет конфигурацию при старте и называет поле, которое ему не понравилось.",
       code: C`kubectl -n kube-system logs ds/kube-proxy --tail=3
->> # ... "command failed" err="failed complete: ... mode: Invalid value: \"ipvz\":
+>> # ... "command failed" err="failed validate: KubeProxyConfiguration.Mode.ProxyMode: Invalid value: \"ipvz\":
 >> #     must be iptables, ipvs, nftables or blank ..."` },
     { t: "Найди это поле в ConfigMap", on: ["cm"], st: { cm: "bad", kp: "bad" },
-      x: "Конфигурация лежит в ключе `config.conf`. Допустимые режимы: `iptables`, `ipvs`, `nftables` или пустая строка (выбор по умолчанию).",
+      x: "Конфигурация лежит в ключе `config.conf`. Допустимые режимы: `iptables`, `nftables`, `ipvs` (устарел с v1.35) или пустая строка — тогда на Linux работает `iptables`.",
       code: C`kubectl -n kube-system get cm kube-proxy -o yaml | grep -n 'mode:'
->> # 31:    mode: "ipvz"` },
+>> # 31:    mode: ipvz` },
     { t: "Исправь и перезапусти поды", on: ["cm", "kp"], st: { cm: "ok", kp: "new" }, eg: { m: "flow" },
       x: "ConfigMap kube-proxy на лету не перечитывается: без перезапуска подов исправление не подействует.",
       code: C`kubectl -n kube-system edit cm kube-proxy             # mode: "iptables"
@@ -285,10 +288,10 @@ R.splice(R.findIndex(r => r.id === "podstate") + 1, 0, R_DNS, R_KP);
 /* ===================================== типичные сбои в заданиях на настройку */
 RV("etcd").cases = { title: "Если что-то пошло не так", items: [
   { id: "e1", label: "snapshot save зависает",
-    why: "Команда запущена без сертификатов. etcd требует взаимной TLS-аутентификации, и клиент ждёт до таймаута.",
+    why: "Команда запущена без сертификатов. etcd требует взаимной TLS-аутентификации, и клиент молча повторяет попытки подключиться, не сообщая об ошибке.",
     see: C`etcdctl snapshot save /opt/backup/etcd.db
-# {"level":"warn", ... "error":"rpc error: code = DeadlineExceeded desc = context deadline exceeded"}
->> # Error: context deadline exceeded`,
+# {"level":"info", ... "msg":"created temporary db file","path":"/opt/backup/etcd.db.part"}
+>> # больше ничего не выводится, прерывай через Ctrl+C`,
     find: C`grep -E 'client-cert-auth|cert-file|key-file|trusted-ca-file|listen-client' /etc/kubernetes/manifests/etcd.yaml
 #   - --client-cert-auth=true
 #   - --cert-file=/etc/kubernetes/pki/etcd/server.crt
@@ -298,14 +301,14 @@ RV("etcd").cases = { title: "Если что-то пошло не так", items
   --cacert=/etc/kubernetes/pki/etcd/ca.crt \
   --cert=/etc/kubernetes/pki/etcd/server.crt --key=/etc/kubernetes/pki/etcd/server.key`,
     check: C`etcdutl snapshot status /opt/backup/etcd.db -w table` },
-  { id: "e2", label: "unknown command restore",
+  { id: "e2", label: "unknown flag: --data-dir",
     why: "В etcd 3.6 восстановление убрано из `etcdctl`. Команды из старых руководств больше не работают.",
     see: C`etcdctl snapshot restore /opt/backup/etcd.db --data-dir /var/lib/etcd-restore
->> # Error: unknown command "restore" for "etcdctl snapshot"`,
+>> # Error: unknown flag: --data-dir`,
     find: C`etcdctl version
-# etcdctl version: 3.6.5
-etcdctl snapshot --help | sed -n '/Available Commands/,/^$/p'
-#   save        Stores an etcd node backend snapshot to a given file
+# etcdctl version: 3.7.0
+etcdctl snapshot --help | sed -n '/^COMMANDS/,/^$/p'
+#   save    Stores an etcd node backend snapshot to a given file       <- ни restore, ни status
 which etcdutl`,
     fix: C`etcdutl snapshot restore /opt/backup/etcd.db --data-dir /var/lib/etcd-restore`,
     check: C`ls /var/lib/etcd-restore/member          # snap  wal` },

@@ -41,7 +41,7 @@ function navHtml() {
 function vHome() {
   const done = R.filter(r => S.done[r.id]).length;
   const bar = DOMS.map(d => '<span class="c-' + d.id + '" style="width:' + d.w + '%"><b class="num">' + d.w + "%</b><i style=\"font-style:normal\">" + d.n + "</i></span>").join("");
-  const card = r => '<button type="button" class="cardlink c-' + (r.dom || "ar") + '" data-open="' + r.id + '"' + (r.dom ? "" : ' style="--c:var(--accent)"') + "><b>" + (S.done[r.id] ? "✓ " : "") + esc(r.title) + "</b><span>" + esc(r.lead.split(". ")[0].replace(/`/g, "")) + ".</span>" +
+  const card = r => '<button type="button" class="cardlink c-' + (r.dom || "ar") + '" data-open="' + r.id + '"' + (r.dom ? "" : ' style="--c:var(--accent)"') + "><b>" + (S.done[r.id] ? "✓ " : "") + esc(r.title) + "</b><span>" + esc(r.lead.split(". ")[0].replace(/`/g, "").replace(/\.$/, "")) + ".</span>" +
     '<span class="small">' + r.steps.length + " шагов" + (r.sim ? " · интерактивная модель" : "") + (r.variants ? " · поломок с отладкой: " + (r.variants.items.length + 1) : r.cases ? " · сбоев с отладкой: " + r.cases.items.length : "") + "</span></button>";
   return '<header style="display:flex;flex-direction:column;gap:6px"><h1>Типовые задания CKA в схемах</h1><p class="lede">Каждый разбор — это условие в стиле экзамена, схема того, что происходит в кластере, и решение по шагам. Для каждой поломки показаны конкретная ошибка, команды поиска причины, исправление и проверка.</p></header>' +
     '<section style="display:flex;flex-direction:column;gap:10px"><h2>Веса доменов на экзамене</h2><div class="wbar" role="img" aria-label="Траблшутинг 30%, архитектура 25%, сети 20%, нагрузки 15%, хранилище 10%">' + bar + '</div><p class="small muted num">Разобрано ' + done + " из " + R.length + ". Экзамен — 2 часа практики, проходной балл 66%; версия Kubernetes на странице Linux Foundation — v1.37.</p></section>" +
@@ -101,6 +101,8 @@ function applyTheme() {
 const hostTheme = document.documentElement.getAttribute("data-theme");
 
 document.addEventListener("click", e => {
+  const lang = e.target.closest("[data-lang]");
+  if (lang) { lang.href = lang.getAttribute("href").split("#")[0] + "#" + U.id; return; }
   const m = e.target.closest("[data-xkey]"); if (m && U.x) { U.x.key = m.dataset.xkey; return render(true); }
   const t = e.target.closest("button"); if (!t) return; const d = t.dataset;
   if (d.copy != null) return copyText(d.copy, t);

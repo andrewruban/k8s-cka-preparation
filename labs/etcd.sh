@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Практика по разбору «etcd: снимок и восстановление».
-#   ./labs/etcd.sh start [1|2|3]   подготовить задание (без номера — случайное)
-#   ./labs/etcd.sh check           проверить решение
-#   ./labs/etcd.sh solution        показать решение
-#   ./labs/etcd.sh reset           вернуть кластер в исходное состояние
-# Команды в одинарных кавычках намеренно раскрываются на узле, а не здесь.
+# Practice for the "etcd: snapshot and restore" walkthrough.
+#   ./labs/etcd.sh start [1|2|3]   prepare the task (random without a number)
+#   ./labs/etcd.sh check           check your solution
+#   ./labs/etcd.sh solution        show the solution
+#   ./labs/etcd.sh reset           return the cluster to its original state
+# Commands in single quotes are meant to expand on the node, not here.
 # shellcheck disable=SC2016
 set -eu
 # shellcheck source=lib.sh
@@ -18,10 +18,10 @@ RESTORE=/var/lib/etcd-restore
 TYPO=/var/lib/etcd-restor
 CERTS="--endpoints=https://127.0.0.1:2379 --cacert=/etc/kubernetes/pki/etcd/ca.crt --cert=/etc/kubernetes/pki/etcd/server.crt --key=/etc/kubernetes/pki/etcd/server.key"
 
-# Ставит etcdctl и etcdutl на узел: в образе kind их нет.
+# Installs etcdctl and etcdutl on the node: the kind image does not have them.
 install_tools() {
   on_cp 'command -v etcdctl >/dev/null && command -v etcdutl >/dev/null' 2>/dev/null && return 0
-  say "Ставлю etcdctl и etcdutl на узел..."
+  say "Installing etcdctl and etcdutl on the node..."
   on_cp '
     img=$(awk "\$1==\"image:\"{print \$2; exit}" /etc/kubernetes/manifests/etcd.yaml)
     m=$(mktemp -d)
@@ -36,10 +36,10 @@ install_tools() {
     fi
     etcdutl version >/dev/null'
   on_cp 'command -v vim >/dev/null || { apt-get update -qq && apt-get install -y -qq vim; } >/dev/null 2>&1' 2>/dev/null ||
-    say "vim поставить не удалось: правь манифест через sed."
+    say "could not install vim: edit the manifest with sed."
 }
 
-# Каталог узла, который реально смонтирован в работающий контейнер etcd.
+# The node directory that is really mounted into the running etcd container.
 etcd_mounts() { on_cp 'id=$(crictl ps --name "^etcd$" -q | head -1); [ -n "$id" ]; crictl inspect "$id"' | grep -qE "\"(hostPath|host_path)\": *\"$1\""; }
 
 manifest_dir() {
@@ -55,15 +55,17 @@ restart_control_plane() {
 }
 
 wait_etcd_on() {
-  wait_for "etcd с каталогом $1" 180 etcd_mounts "$1"
-  wait_for "API отвечает" 180 api_ready
+  wait_for "etcd uses directory $1" 180 etcd_mounts "$1"
+  wait_for "the API responds" 180 api_ready
 }
 
 snapshot() {
-  on_cp "mkdir -p /opt/backup && rm -f $SNAP && ETCDCTL_API=3 etcdctl snapshot save $SNAP $CERTS >/dev/null"
+  on_cp "mkdir -p /opt/backup && rm -f $SNAP && etcdctl snapshot save $SNAP $CERTS >/dev/null 2>&1"
 }
 
 restore() { on_cp "rm -rf $RESTORE && etcdutl snapshot restore $SNAP --data-dir $RESTORE >/dev/null 2>&1"; }
+
+forbidden() { k get deploy -A 2>&1 | grep -qi forbidden; }
 
 marker_ok() { k -n "$NS" get configmap marker; }
 
@@ -71,31 +73,34 @@ reset() {
   need_cluster
   if on_cp "[ -f $STATE/etcd.yaml.orig ]" 2>/dev/null; then
     if ! on_cp "cmp -s $STATE/etcd.yaml.orig $MANIFEST"; then
-      say "Возвращаю исходный манифест etcd..."
+      say "Restoring the original etcd manifest..."
       on_cp "cp $STATE/etcd.yaml.orig $MANIFEST"
       sleep 20
-      wait_for "etcd с исходным каталогом" 180 etcd_mounts /var/lib/etcd
+      wait_for "etcd uses the original directory" 180 etcd_mounts /var/lib/etcd
       restart_control_plane
     fi
   fi
-  wait_for "API отвечает" 240 api_ready
+  wait_for "the API responds" 240 api_ready
   k delete namespace "$NS" --ignore-not-found --wait=true --timeout=90s >/dev/null
   on_cp "rm -rf $RESTORE $TYPO $SNAP $STATE/scenario"
-  say "Кластер в исходном состоянии."
+  clear_active
+  say "The cluster is back in its original state."
 }
 
 start() {
   need_cluster
   local n=${1:-$((RANDOM % 3 + 1))}
-  case "$n" in 1 | 2 | 3) ;; *) die "вариант 1, 2 или 3" ;; esac
+  case "$n" in 1 | 2 | 3) ;; *) die "variant 1, 2 or 3" ;; esac
+  leave_other etcd
   reset
   install_tools
-  # Копия манифеста снимается только из исходного состояния.
+  # The manifest is copied only while the cluster is in its original state.
   on_cp "mkdir -p $STATE && { [ -f $STATE/etcd.yaml.orig ] || cp $MANIFEST $STATE/etcd.yaml.orig; }"
+  mark_active etcd "$n"
   k create namespace "$NS" >/dev/null
   k -n "$NS" create configmap marker --from-literal=owner=cka >/dev/null
   k -n "$NS" create deployment web --image=nginx:1.27-alpine --replicas=2 >/dev/null
-  say "Готовлю вариант $n..."
+  say "Preparing variant $n..."
   case "$n" in
     1) on_cp "mkdir -p /opt/backup" ;;
     2)
@@ -107,78 +112,72 @@ start() {
       restore
       set_data_dir "$TYPO"
       sleep 20
-      wait_for "etcd перезапустился с новым каталогом" 180 etcd_mounts "$TYPO"
+      wait_for "etcd restarted with the new directory" 180 etcd_mounts "$TYPO"
+      restart_control_plane
+      wait_for "kubectl answers Forbidden" 240 forbidden
       ;;
   esac
   on_cp "echo $n > $STATE/scenario"
   say ""
-  say "=== ЗАДАНИЕ ==="
+  say "=== TASK ==="
   case "$n" in
     1)
-      say "1. Сохрани снимок etcd в $SNAP."
-      say "2. Восстанови кластер из этого снимка в каталог $RESTORE."
-      say "Объекты namespace $NS после восстановления должны быть на месте."
+      say "1. Save an etcd snapshot to $SNAP."
+      say "2. Restore the cluster from that snapshot into directory $RESTORE."
+      say "Objects in namespace $NS must still be there after the restore."
       ;;
     2)
-      say "Кто-то удалил namespace $NS. Снимок etcd, снятый до этого, лежит в $SNAP."
-      say "Верни namespace: восстанови снимок в каталог $RESTORE и переключи на него etcd."
+      say "Someone deleted namespace $NS. An etcd snapshot taken before that is in $SNAP."
+      say "Bring the namespace back: restore the snapshot into $RESTORE and switch etcd to it."
       ;;
     3)
-      say "Кластер восстанавливали из снимка в $RESTORE, после этого все объекты «пропали»,"
-      say "а kubectl отвечает Forbidden. Найди причину и верни объекты."
+      say "The cluster was being restored from a snapshot in $RESTORE; after that all objects are gone"
+      say "and kubectl answers Forbidden. Find the cause and bring the objects back."
       ;;
   esac
   say ""
-  say "Узел:     docker exec -it $CP bash"
-  say "Проверка: ./labs/etcd.sh check"
-}
-
-FAILED=0
-verdict() { if [ "$1" -eq 0 ]; then say "  OK    $2"; else say "  FAIL  $2"; FAILED=1; fi; }
-test_that() {
-  local label=$1 rc=0
-  shift
-  "$@" >/dev/null 2>&1 || rc=1
-  verdict "$rc" "$label"
+  say "Node:     docker exec -it $CP bash"
+  say "Check:    ./labs/etcd.sh check"
 }
 
 check() {
   need_cluster
   local n
-  n=$(on_cp "cat $STATE/scenario" 2>/dev/null) || die "задание не запущено: ./labs/etcd.sh start"
-  say "Проверяю вариант $n:"
+  n=$(on_cp "cat $STATE/scenario" 2>/dev/null) || die "the lab is not started: ./labs/etcd.sh start"
+  say "Checking variant $n:"
   if [ "$n" != 3 ]; then
-    test_that "снимок $SNAP читается" on_cp "etcdutl snapshot status $SNAP"
+    test_that "snapshot $SNAP is readable" on_cp "etcdutl snapshot status $SNAP"
   fi
-  test_that "манифест etcd смотрит на $RESTORE" test "$(manifest_dir)" = "$RESTORE"
-  test_that "работающий etcd смонтировал $RESTORE" etcd_mounts "$RESTORE"
-  test_that "API отвечает" api_ready
-  test_that "объекты namespace $NS на месте" marker_ok
-  if [ "$FAILED" -eq 0 ]; then say "Задание решено."; else say "Пока не решено."; return 1; fi
+  test_that "the etcd manifest points to $RESTORE" test "$(manifest_dir)" = "$RESTORE"
+  test_that "the running etcd has mounted $RESTORE" etcd_mounts "$RESTORE"
+  test_that "the API responds" api_ready
+  test_that "objects in namespace $NS are present" marker_ok
+  if [ "$FAILED" -eq 0 ]; then say "Solved."; else say "Not solved yet."; return 1; fi
 }
 
 solution() {
   need_cluster
   local n
-  n=$(on_cp "cat $STATE/scenario" 2>/dev/null) || die "задание не запущено: ./labs/etcd.sh start"
-  say "# на узле: docker exec -it $CP bash"
+  n=$(on_cp "cat $STATE/scenario" 2>/dev/null) || die "the lab is not started: ./labs/etcd.sh start"
+  say "# on the node: docker exec -it $CP bash"
   if [ "$n" = 1 ]; then
     say "etcdctl snapshot save $SNAP $CERTS"
     say "etcdutl snapshot status $SNAP -w table"
   fi
   if [ "$n" = 3 ]; then
-    say "grep -n 'path: /var/lib' $MANIFEST      # опечатка: $TYPO"
+    say "grep -n 'path: /var/lib' $MANIFEST      # typo: $TYPO"
     say "sed -i 's#path: $TYPO\$#path: $RESTORE#' $MANIFEST"
   else
     say "etcdutl snapshot restore $SNAP --data-dir $RESTORE"
     say "sed -i 's#path: /var/lib/etcd\$#path: $RESTORE#' $MANIFEST"
   fi
   say "watch crictl ps --name 'etcd|kube-apiserver'"
-  say "# затем перезапустить компоненты control plane, чтобы они не работали со старым кешем:"
+  say "# then restart the control plane components so they do not work with stale caches:"
   say "for c in kube-apiserver kube-controller-manager kube-scheduler; do crictl stop \$(crictl ps --name \"^\$c\\\$\" -q); done"
+  say "systemctl restart kubelet"
 }
 
-# Решение без участия человека, для selftest.sh.
+# Solves the task without a human, for selftest.sh.
 solve() {
   need_cluster
   local n
@@ -190,7 +189,7 @@ solve() {
   wait_etcd_on "$RESTORE"
   restart_control_plane
   sleep 10
-  wait_for "API отвечает после перезапуска" 180 api_ready
+  wait_for "the API responds after the restart" 180 api_ready
 }
 
 case "${1:-}" in
@@ -199,5 +198,6 @@ case "${1:-}" in
   solution) solution ;;
   reset) reset ;;
   _solve) solve ;;
-  *) say "Использование: $0 start [1|2|3] | check | solution | reset"; exit 1 ;;
+  _count) say 3 ;;
+  *) say "Usage: $0 start [1|2|3] | check | solution | reset"; exit 1 ;;
 esac
