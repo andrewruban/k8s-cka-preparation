@@ -1,0 +1,30 @@
+name: labs
+
+# Runs the self-test of every lab on a real kind cluster, one cluster per lab.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "labs/**"
+      - ".github/workflows/labs.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  selftest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        lab: [node, cplane, service, podstate, dns, kproxy, etcd, rbac, netpol, gateway, rollout, sched, config, storage]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install kind
+        run: |
+          curl -fsSLo kind https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64
+          sudo install -m 755 kind /usr/local/bin/kind && rm kind
+          kind version && kubectl version --client
+      - name: Self-test
+        run: ./labs/selftest.sh ${{ matrix.lab }}

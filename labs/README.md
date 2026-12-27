@@ -47,16 +47,8 @@ For each variant the self-test runs `start`, makes sure that `check` fails, runs
 
 ## How it was tested
 
-All results are from 2026-12-27. "Live" means the full self-test cycle: broken, detected, fixed with the printed solution, verified.
+"Live" means the full self-test cycle: broken, detected, fixed with the printed solution, verified.
 
-| Labs | Result |
-|---|---|
-| `rbac`, `netpol`, `rollout`, `sched`, `config`, `storage`, `service`, `podstate`, `dns` (34 variants) | Live on a three-node k3s v1.37.4 cluster |
-| `kproxy` (4) | Live on the same cluster with kube-proxy v1.37.0 deployed by kubeadm |
-| `node` (6), `cplane` (6), `etcd` (3), `gateway` (4) | Live on kind (macOS, node v1.37.0). `gateway` also passed on k3s with Traefik |
+All 57 variants passed live on kind v0.33.0 with node v1.37.0 on 2026-12-27, on GitHub Actions (Linux, amd64). `node`, `cplane`, `etcd` and `gateway` also passed on kind on macOS (Apple silicon).
 
-All 57 variants passed. The first two rows have not been run on kind yet; to do that:
-
-```bash
-./labs/selftest.sh service podstate dns kproxy rbac netpol rollout sched config storage
-```
+The workflow [`labs`](../.github/workflows/labs.yml) runs the self-test of every lab on its own cluster whenever `labs/` changes. You can also start it by hand from the Actions tab.
