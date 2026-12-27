@@ -55,7 +55,7 @@ ls /var/lib/etcd-restore          # member` },
 #       type: DirectoryOrCreate
 #     name: etcd-data` },
     { t: "Дождись перезапуска и проверь", on: ["etcd", "api", "newd"], st: { etcd: "ok", api: "ok", newd: "ok", data: "off" }, eg: { d: "off", n: "ok", a: "ok" },
-      x: "kubelet пересоздаёт etcd, следом переподключается API-сервер. Минуту-две `kubectl` будет недоступен — это ожидаемо. Затем перезапусти компоненты control plane и kubelet: документация советует это, чтобы они не работали с устаревшими данными.",
+      x: "kubelet пересоздаёт etcd, следом переподключается API-сервер. Минуту-две `kubectl` будет недоступен — это ожидаемо. Затем перезапусти компоненты control plane и kubelet: документация советует это, чтобы они не работали с устаревшими данными. Перезапуск kubelet заодно сбрасывает паузу CrashLoopBackOff: любую остановку kubelet считает падением и каждый раз ждёт дольше, до 5 минут.",
       code: C`watch crictl ps --name 'etcd|kube-apiserver'
 >> for c in kube-apiserver kube-controller-manager kube-scheduler; do crictl stop $(crictl ps --name "$c" -q); done
 >> systemctl restart kubelet

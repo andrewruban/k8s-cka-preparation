@@ -48,10 +48,13 @@ manifest_dir() {
 
 set_data_dir() { on_cp "sed -i 's#^\\([[:space:]]*path:\\) /var/lib/etcd[^[:space:]]*\$#\\1 $1#' $MANIFEST"; }
 
+# The kubelet counts every stop as a crash and doubles the pause before the next start, up to
+# 5 minutes. The counter is kept in its memory, so restarting the kubelet clears the pause.
 restart_control_plane() {
   on_cp 'for c in kube-apiserver kube-controller-manager kube-scheduler; do
     for id in $(crictl ps --name "^$c\$" -q); do crictl stop "$id" >/dev/null; done
-  done'
+  done
+  systemctl restart kubelet'
 }
 
 wait_etcd_on() {
@@ -174,7 +177,7 @@ solution() {
   say "watch crictl ps --name 'etcd|kube-apiserver'"
   say "# then restart the control plane components so they do not work with stale caches:"
   say "for c in kube-apiserver kube-controller-manager kube-scheduler; do crictl stop \$(crictl ps --name \"^\$c\\\$\" -q); done"
-  say "systemctl restart kubelet"
+  say "systemctl restart kubelet      # also clears the CrashLoopBackOff pause"
 }
 
 # Solves the task without a human, for selftest.sh.

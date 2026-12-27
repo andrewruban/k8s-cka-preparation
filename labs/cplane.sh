@@ -72,7 +72,11 @@ setup() {
       wait_for "the API responds" 60 api_ready
       bb "$NS" app 2 "$SLEEP"
       ;;
-    *) wait_for "the API stopped responding" 180 broken api_ready ;;
+    *)
+      wait_for "the API stopped responding" 180 broken api_ready
+      if [ "$1" = 1 ]; then wait_for "kube-apiserver went down" 120 broken running kube-apiserver; fi
+      if [ "$1" = 2 ]; then wait_for "etcd went down" 120 broken running etcd; fi
+      ;;
   esac
 }
 

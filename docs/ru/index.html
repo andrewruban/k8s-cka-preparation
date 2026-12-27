@@ -473,6 +473,7 @@ kubectl -n kube-system get pods` },
   ],
   traps: [
     "Ждал мгновенного результата. kubelet пересоздаёт статический под за 20–60 секунд.",
+    "Исправил причину, а компонент всё равно не стартует: после нескольких падений kubelet делает паузу до 5 минут. `systemctl restart kubelet` сбрасывает её.",
     "Оставил резервную копию манифеста в `/etc/kubernetes/manifests`. kubelet запускает всё, что лежит в каталоге, включая `*.bak`; пропускает только файлы, имя которых начинается с точки.",
     "Пытался удалить сломанный под через `kubectl delete`. Статический под пересоздаётся из файла — править нужно файл.",
     "Перезапускал kubelet после правки манифеста, но забыл перезапустить после правки `config.yaml`. Правило обратное: манифесты подхватываются сами, конфигурация kubelet — нет.",
@@ -669,7 +670,7 @@ ls /var/lib/etcd-restore          # member` },
 #       type: DirectoryOrCreate
 #     name: etcd-data` },
     { t: "Дождись перезапуска и проверь", on: ["etcd", "api", "newd"], st: { etcd: "ok", api: "ok", newd: "ok", data: "off" }, eg: { d: "off", n: "ok", a: "ok" },
-      x: "kubelet пересоздаёт etcd, следом переподключается API-сервер. Минуту-две `kubectl` будет недоступен — это ожидаемо. Затем перезапусти компоненты control plane и kubelet: документация советует это, чтобы они не работали с устаревшими данными.",
+      x: "kubelet пересоздаёт etcd, следом переподключается API-сервер. Минуту-две `kubectl` будет недоступен — это ожидаемо. Затем перезапусти компоненты control plane и kubelet: документация советует это, чтобы они не работали с устаревшими данными. Перезапуск kubelet заодно сбрасывает паузу CrashLoopBackOff: любую остановку kubelet считает падением и каждый раз ждёт дольше, до 5 минут.",
       code: C`watch crictl ps --name 'etcd|kube-apiserver'
 >> for c in kube-apiserver kube-controller-manager kube-scheduler; do crictl stop $(crictl ps --name "$c" -q); done
 >> systemctl restart kubelet
