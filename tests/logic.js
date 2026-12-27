@@ -1,10 +1,14 @@
-// Контрольные случаи для логики моделей: загружаем код страницы без DOM.
-const fs = require("fs");
-const src = fs.readFileSync(require("path").join(__dirname, "..", "build", "page.js"), "utf8").split("const KEY =")[0];
+// Control cases for the model logic and data integrity: loads the page code without a DOM.
+// Usage: node tests/logic.js [en|ru]   (both languages by default)
+const fs = require("fs"), path = require("path");
+const langs = process.argv[2] ? [process.argv[2]] : ["en", "ru"];
+let failed = false;
+for (const lang of langs) {
+const src = fs.readFileSync(path.join(__dirname, "..", "build", lang + ".js"), "utf8").split("const KEY =")[0];
 const ctx = new Function(src + "; return { R, SIMS, EXTRA, npAllowed, NP_SRC, roTick, roReset, scEval, pvEval, sceneSvg, stepView, md };")();
 let fail = 0; const eq = (name, a, b) => { if (JSON.stringify(a) !== JSON.stringify(b)) { fail++; console.log("FAIL", name, JSON.stringify(a), "!=", JSON.stringify(b)); } };
 const np = s => ctx.NP_SRC.map(x => (ctx.npAllowed(s, x, 8080) ? "1" : "0") + (ctx.npAllowed(s, x, 9090) ? "1" : "0")).join(" ");
-// порядок источников: web/shop, batch/shop, prometheus/monitoring, other/monitoring, web/default
+// source order: web/shop, batch/shop, prometheus/monitoring, other/monitoring, web/default
 eq("np none", np({}), "11 11 11 11 11");
 eq("np deny", np({ deny: true }), "00 00 00 00 00");
 eq("np pol only, no rules", np({ pol: true }), "00 00 00 00 00");
@@ -22,7 +26,7 @@ eq("sc both", sc({ tol: true, aff: true }), "worker-2"); eq("sc both cpu4", sc({
 const pv = s => ctx.pvEval(Object.assign({ cls: "manual", mode: "RWO", size: 1, released: false }, s)).st;
 eq("pv ok", pv({}), "Bound"); eq("pv 500Mi", pv({ size: 0.5 }), "Bound"); eq("pv 5Gi", pv({ size: 5 }), "Pending"); eq("pv rwx", pv({ mode: "RWX" }), "Pending");
 eq("pv fast", pv({ cls: "fast" }), "Pending"); eq("pv none", pv({ cls: "none" }), "Pending"); eq("pv empty", pv({ cls: "empty" }), "Pending"); eq("pv released", pv({ released: true }), "Pending");
-// целостность данных: все id в шагах и вариантах существуют в сцене
+// data integrity: every id used in steps and variants exists in the scene
 ctx.R.forEach(r => { if (!r.scene) { if (!r.sim) { fail++; console.log("no scene/sim", r.id); } return; }
   const ids = new Set(r.scene.nodes.map(n => n.id)), eids = new Set(r.scene.edges.map(e => e.id));
   r.scene.edges.forEach(e => { if (!ids.has(e.a) || !ids.has(e.b)) { fail++; console.log("bad edge", r.id, e.id); } });
@@ -35,6 +39,8 @@ ctx.R.forEach(r => { ["title", "lead", "task", "traps", "verify", "link"].forEac
 let cards = 0;
 ctx.R.forEach(r => (r.variants ? r.variants.items : []).concat(r.cases ? r.cases.items : []).forEach(v => { cards++; ["why", "see", "find", "fix", "check", "label", "id"].forEach(k => (typeof v[k] === "string" && v[k].trim()) || (fail++, console.log("card field", r.id, v.id, k))); if (v.info) { fail++; console.log("old info", r.id, v.id); } }));
 if (ctx.R.length !== 16) { fail++; console.log("razbor count", ctx.R.length); }
-console.log("карточек отладки:", cards);
-console.log(fail ? fail + " FAILURES" : "ALL LOGIC CHECKS PASSED", "| разборов:", ctx.R.length, "| шагов:", ctx.R.reduce((a, r) => a + r.steps.length, 0));
-process.exit(fail ? 1 : 0);
+console.log("debug cards:", cards);
+console.log(fail ? fail + " FAILURES" : "ALL LOGIC CHECKS PASSED", "| " + lang + " | walkthroughs:", ctx.R.length, "| steps:", ctx.R.reduce((a, r) => a + r.steps.length, 0));
+if (fail) failed = true;
+}
+process.exit(failed ? 1 : 0);
