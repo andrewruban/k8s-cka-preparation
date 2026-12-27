@@ -57,6 +57,24 @@ restart_control_plane() {
   systemctl restart kubelet'
 }
 
+sys_ready() {
+  k -n kube-system rollout status ds/kube-proxy --timeout=5s && k -n kube-system rollout status ds/kindnet --timeout=5s &&
+    deploy_ready kube-system coredns
+}
+
+# After the switch the revision in etcd may be lower than the one clients have already seen. A kubelet that
+# waits for a higher revision misses changes: pods deleted in the API stay Terminating on its node.
+# The same goes for kube-proxy, the network plugin and CoreDNS.
+restart_clients() {
+  local n
+  for n in "$W1" "$W2"; do on_node "$n" 'systemctl restart kubelet'; done
+  wait_for "nodes are Ready" 180 all_nodes_ready
+  for n in k8s-app=kube-proxy app=kindnet k8s-app=kube-dns; do
+    k -n kube-system delete pod -l "$n" --wait=true --timeout=90s >/dev/null
+  done
+  wait_for "system pods are ready" 180 sys_ready
+}
+
 wait_etcd_on() {
   wait_for "etcd uses directory $1" 180 etcd_mounts "$1"
   wait_for "the API responds" 180 api_ready
@@ -81,6 +99,9 @@ reset() {
       sleep 20
       wait_for "etcd uses the original directory" 180 etcd_mounts /var/lib/etcd
       restart_control_plane
+      sleep 10
+      wait_for "the API responds" 240 api_ready
+      restart_clients
     fi
   fi
   wait_for "the API responds" 240 api_ready
@@ -178,6 +199,8 @@ solution() {
   say "# then restart the control plane components so they do not work with stale caches:"
   say "for c in kube-apiserver kube-controller-manager kube-scheduler; do crictl stop \$(crictl ps --name \"^\$c\\\$\" -q); done"
   say "systemctl restart kubelet      # also clears the CrashLoopBackOff pause"
+  say "# and the kubelet on the workers (from your machine), or deleted pods may stay Terminating there:"
+  say "for n in $W1 $W2; do docker exec \$n systemctl restart kubelet; done"
 }
 
 # Solves the task without a human, for selftest.sh.
@@ -193,6 +216,7 @@ solve() {
   restart_control_plane
   sleep 10
   wait_for "the API responds after the restart" 180 api_ready
+  restart_clients
 }
 
 case "${1:-}" in
