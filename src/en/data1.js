@@ -187,6 +187,7 @@ kubectl -n kube-system get pods` },
   ],
   traps: [
     "Expected an instant result. The kubelet recreates a static pod in 20–60 seconds.",
+    "Fixed the manifest, but the component still does not start: after several crashes the kubelet pauses for up to 5 minutes. `systemctl restart kubelet` clears the pause.",
     "Left a backup of the manifest in `/etc/kubernetes/manifests`. The kubelet runs everything in that directory, `*.bak` included; it skips only files whose name starts with a dot.",
     "Tried to delete the broken pod with `kubectl delete`. A static pod is recreated from its file, so edit the file.",
     "Restarted the kubelet after editing a manifest but forgot to do it after editing `config.yaml`. It is the other way round: manifests are picked up automatically, the kubelet configuration is not.",
